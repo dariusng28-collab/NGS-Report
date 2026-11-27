@@ -1,46 +1,46 @@
 #!/usr/bin/env python3
-"""Per-gene coverage report from sambamba output (congenital myopathy / CMD panel).
-
-Requires: Python 3.9+, pandas >= 2.1, numpy (tested on Python 3.9, 3.10 and 3.12).
-
-Input: sambamba depth output, which is a BED-derived table (columns 1-3 are the
-BED chrom, start, end; here columns 1-6 are BED6 and the rest are coverage
-statistics). Columns 1-3 are read by POSITION because BED defines them, so the
-header names do not matter (this file uses chromosome/StartPosition/EndPosition,
-native sambamba uses chrom/chromStart/chromEnd). The gene column is found by the
-name 'GeneSymbol;Accession' (column 7 if the header has no such name) and the
-coverage column by the name percentage<T>.
-Coordinates are reported as in the file: BED-style, 0-based start, end exclusive
-(add 1 to the start for IGV or UCSC). Rows delimited by spaces, padded or with
-trailing tabs are accepted (with a note in the report); a byte-order mark and
-BED 'track', 'browser' and '#' lines are ignored. A file with several
-sampleName values is refused, because it would merge samples.
+r"""Per-gene coverage report from sambamba output (congenital myopathy / CMD panel).
 
 Usage:
     python coverage_report.py \
-        --input  NGS148_34_139558_CB_CMCMD_S33_R1_001.sambamba_output.txt \
-        --genelist panel_genes.txt --threshold 30 --output report.txt
+        --input SAMPLE.sambamba_output.txt \
+        --genelist panel_genes.txt \
+        --threshold 30 \
+        --output report.txt
 
-AGGREGATION STRATEGY (exon -> gene)
-    A gene passes only if EVERY exon has percentage<T> == 100, i.e. the gene's
-    value is the MINIMUM over its exons. The panel requirement is that every
-    coding base is covered at >= T reads, so a single exon below 100% is a
-    failure no matter how well the other exons do. Exons are de-duplicated on
-    (chrom, start, end) first, so a gene with several transcript accessions
-    (TTN here) is one gene and shared exons are not counted twice.
+Needs Python 3.9+, pandas and numpy (see requirements.txt).
 
-MINIMUM vs WEIGHTED MEAN (Part B, item 9)
-    A length-weighted mean of percentage<T> is the fraction of all the gene's
-    bases that reach T. It is a fine summary of how a gene did overall, but it
-    dilutes local failures: in this sample SELENON has one exon at 49.3% yet a
-    weighted mean of 94.9%, and BIN1 has one exon at 99.9% and a weighted mean
-    of 99.995%. Any "pass if mean >= X%" rule would let both through, and
-    missing even one coding exon can hide a pathogenic variant. The minimum
-    cannot hide anything, and it points at the exon to follow up (manual
-    review, orthogonal assay or Sanger). The cost is that it is strict and
-    flags genes with a single marginal exon, which is the safe direction for a
-    diagnostic test. (A weighted mean would need End - Start as the weight. The
-    'Size' column is not an exon length, see read_rows.)
+About the input
+    The sambamba file is a BED-style table: columns 1-3 are chrom, start and end, and in
+    the example the first six are BED6 followed by the coverage columns. I read those three
+    by position and ignore what the header calls them (the example says
+    chromosome/StartPosition/EndPosition, native sambamba says chrom/chromStart/chromEnd).
+    The gene column is found by the name 'GeneSymbol;Accession' (column 7 if there is no
+    such name) and the coverage column by the name percentage<T>, which is what --threshold
+    picks.
+    Coordinates are printed as they are in the file, BED style: 0-based start, end exclusive,
+    so add 1 to the start for IGV or UCSC. Rows split by spaces instead of tabs are still
+    read, with a note in the report. A byte-order mark and 'track', 'browser' and '#' lines
+    are ignored, and a file with more than one sampleName is refused because it would merge
+    two samples.
+
+How genes are scored
+    A gene passes only if every exon is at 100% for the chosen depth, so its score is the
+    minimum percentage<T> over its exons. The panel has to cover every coding base at >= T
+    reads, so one exon below 100% is a fail however good the others look. Exons are
+    de-duplicated on chrom/start/end first, which is how a gene with several transcript
+    accessions (TTN) ends up as one gene with its shared exons counted once.
+
+Why the minimum and not a weighted mean (the Part B discussion)
+    A length-weighted mean is the fraction of the gene's bases that reach T. That is a fair
+    overall summary but it hides local failures. In the example sample SELENON has one exon
+    at 49.3% and still a weighted mean of 94.9%, and BIN1 has one exon at 99.9% with a
+    weighted mean of 99.995%. Any "mean >= X%" rule lets both through, and a single missed
+    coding exon can be enough to miss a pathogenic variant. The minimum can't hide anything
+    and it points straight at the exon that needs follow-up (manual review, another assay or
+    Sanger). The cost is that it is strict and flags genes with one marginal exon, which I
+    think is the right way to be wrong for a diagnostic test. A weighted mean would also need
+    exon lengths (end - start), and the Size column is not an exon length, see read_rows.
 """
 from __future__ import annotations
 
@@ -90,8 +90,8 @@ def parse_header(line, threshold):
         offered = [n for n in names if n.startswith("percentage")] or ["none"]
         raise ValueError(f"header lacks column {pct_name!r}; "
                          f"coverage columns in this file: {offered}")
-    # BED columns 1-3 are chrom, start, end by definition, so they are taken by
-    # position. Warn if their header names look unlike any BED naming.
+    # BED columns 1-3 are chrom, start, end by definition, so I use them by position.
+    # Just warn if the header names for them look odd.
     usual = [{"chrom", "chromosome", "chr"}, {"chromstart", "start", "startposition"},
              {"chromend", "end", "endposition"}]
     if any(n.lower() not in u for n, u in zip(names[:3], usual)):
@@ -112,11 +112,11 @@ def parse_header(line, threshold):
 
 def read_rows(path, threshold):
     """Raw text table (one row per data line, line numbers kept) plus skipped-row notes."""
-    # The 'Size' column is deliberately never read: it is constant per transcript
-    # (not per exon), equals End - Start in 1 of 2132 rows and does not equal the
-    # summed exon length either, so it is not a usable exon length.
-    # Lines are split by hand because pd.read_csv silently pads short rows and
-    # skips long ones, which would hide malformed rows and lose line numbers.
+    # Size is never read. It is the same on every row of a transcript, it equals
+    # end - start in only 1 of 2132 rows, and it isn't the summed exon length either,
+    # so it can't be an exon length.
+    # I split the lines myself because pd.read_csv quietly pads short rows and skips
+    # long ones, so I would lose the bad rows and their line numbers.
     records, skipped = [], []
     wrong_shape = respaced = 0
     with open(path, encoding="utf-8-sig") as fh:
@@ -125,14 +125,13 @@ def read_rows(path, threshold):
         for lineno, line in enumerate(fh, start=2):
             line = line.rstrip("\r\n")
             if not line.strip() or line.startswith(("#", "track", "browser")):
-                continue    # blank lines and BED metadata (comments, repeated headers)
+                continue    # skip blank lines and BED metadata (comments, repeated headers)
             fields = line.split("\t")
             if len(fields) != n_fields:
-                # Not tab-delimited (spaces, padding, doubled or trailing tabs). No
-                # sambamba field contains whitespace, so accept the row only if
-                # splitting on whitespace gives exactly the expected column count.
-                # A row with an empty field gives fewer, so it is still rejected
-                # instead of having its columns shifted.
+                # Not tab separated (spaces, padding, doubled or trailing tabs). Nothing
+                # in a sambamba row contains whitespace, so splitting on whitespace is
+                # fine if it gives exactly the right number of fields. A row with an
+                # empty field gives fewer and is still rejected, so columns never shift.
                 tokens = line.split()
                 if len(tokens) != n_fields:
                     wrong_shape += 1
@@ -174,9 +173,8 @@ def validate(raw):
     end = pd.to_numeric(raw["end"], errors="coerce")
     integers = raw["start"].str.fullmatch(r"[+-]?\d+") & raw["end"].str.fullmatch(r"[+-]?\d+")
     pct = pd.to_numeric(raw["pct"], errors="coerce")
-    # to_numeric turns 'NA' and 'nan' into NaN, but 'inf' stays inf, and an
-    # out-of-range value would slip past every later comparison (nan < 100 is
-    # False, so a nan exon would look like a PASS). Check all of it here.
+    # to_numeric turns 'NA' and 'nan' into NaN but leaves 'inf', and nan < 100 is
+    # False, so a nan exon would look like a pass. Catch all of these here.
     non_numeric = pct.isna() & (raw["pct"].str.lower() != "nan")
     out_of_range = ~np.isfinite(pct) | (pct < 0) | (pct > 100)
     reason = first_problem([
@@ -191,8 +189,8 @@ def validate(raw):
     bad = raw[bad_rows].assign(reason=reason[bad_rows], gene=gene[bad_rows])
     skipped = [(r.line, f"line {r.line}: skipped ({r.reason}): {shorten(r.raw)}")
                for r in bad.itertuples()]
-    # A bad row with a readable gene symbol is not harmless: that exon's coverage
-    # is unknown. Keep it so the gene can be marked INCOMPLETE instead of PASS.
+    # A bad row with a readable gene still matters: that exon's coverage is unknown.
+    # Keep it so the gene is marked INCOMPLETE and not PASS.
     known = bad[bad["gene"] != ""]
     unassessable = pd.DataFrame({"gene": known["gene"],
                                  "locus": known["chrom"] + ":" + known["start"] + "-" + known["end"]})
@@ -268,23 +266,22 @@ def summarise(loaded, panel):
     on_panel = loaded.exons["gene"].isin(panel)
     off_panel = {g: int(n) for g, n in loaded.exons[~on_panel].groupby("gene").size().items()}
     exons = loaded.exons[on_panel]
-    # An exon that failed to parse under one accession but parsed under another
-    # (possible for TTN) is not unassessable after all.
+    # An exon that failed to parse under one accession but parsed fine under another
+    # (could happen for TTN) was assessed after all.
     have = set(zip(exons["gene"], exons["locus"]))
     unas = loaded.unassessable
     keep = np.fromiter(((g, l) not in have and g in panel
                         for g, l in zip(unas["gene"], unas["locus"])), dtype=bool, count=len(unas))
     unas = unas.loc[keep]
 
-    # AGGREGATION: the gene's value is the MINIMUM percentage<T> over its unique
-    # exons, so a gene passes only if every exon is at 100%. A single short exon
-    # below threshold therefore fails the whole gene. A mean, plain or weighted
-    # by exon length, would dilute it: BIN1 has one exon at 99.9% but a weighted
-    # mean of 99.995%. Exons are unique per (chrom, start, end), so extra
-    # transcript accessions (TTN) do not double-count.
+    # Aggregation: a gene's value is the minimum percentage<T> over its unique exons,
+    # so it only passes if every exon is at 100%. One short exon below threshold fails
+    # the whole gene. A mean, even one weighted by length, would hide that (BIN1 has
+    # an exon at 99.9% but a weighted mean of 99.995%). Exons are unique per
+    # chrom/start/end, so extra transcript accessions (TTN) don't double count.
     failing = exons[exons["pct"] < PASS_PERCENT]
-    # worst exon = lowest percentage; ties (e.g. many 0% exons) go to the lowest
-    # mean coverage, then to the earliest genomic position, so the choice is stable
+    # worst exon = lowest percentage. Ties (NEB has lots of 0% exons) go to the lowest
+    # mean coverage, then the earliest position, so the pick is always the same.
     worst = (exons.sort_values(["pct", "mean_cov", "chrom_rank", "chrom", "start"])
              .drop_duplicates("gene").set_index("gene"))
     index = pd.Index(panel, name="gene")
@@ -299,10 +296,10 @@ def summarise(loaded, panel):
     results["status"] = np.select(
         [results["total"] == 0, results["failing"] > 0, results["unassessable"] > 0],
         ["MISSING", "FAIL", "INCOMPLETE"], default="PASS")
-    # INCOMPLETE means every exon we could measure is fine but at least one could
-    # not be assessed. MinCoverage% and WorstExon always describe the same,
-    # MEASURED exon ('-' if none was measurable); unassessable exons are listed
-    # in their own section of the report and are never shown as the worst exon.
+    # INCOMPLETE = every exon we could measure is fine but at least one couldn't be
+    # assessed. MinCoverage% and WorstExon always describe the same measured exon
+    # ('-' if none could be measured). Unassessable exons get their own section and
+    # are never shown as the worst exon.
     return Summary(results.reset_index(), failing, unas, off_panel)
 
 
@@ -317,7 +314,7 @@ def fmt(value):
         return "-"
     text = f"{value:.4f}".rstrip("0").rstrip(".")
     if text == "100" and value < 100:
-        text = f"{value:.10g}"      # never show a failing value as 100
+        text = f"{value:.10g}"      # don't print a failing value as 100
     return text
 
 
@@ -399,9 +396,11 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    # if the terminal can't show a character from a bad input row, print an escape
+    # for it instead of crashing
     for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):      # a character the terminal cannot show
-            stream.reconfigure(errors="backslashreplace")   # is escaped, not a crash
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     try:
         panel = read_panel(args.genelist)

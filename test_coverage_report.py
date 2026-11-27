@@ -1,10 +1,9 @@
 """Unit tests for coverage_report.py. Run with:  python -m unittest -v
 
-They cover the README items: gene-symbol parsing and several accessions (2),
-aggregation (3), the report format and sample name (4), missing genes (5),
-malformed rows (6), the configurable threshold (7) and the failing-exon detail (8).
-One test runs the real example sample and is skipped when the example files are
-not next to the tests.
+They cover the points in the exercise README: gene symbols and several accessions,
+aggregation, the report format and sample name, missing genes, malformed rows, the
+--threshold option and the failing-exon detail. One test runs the real example sample
+and is skipped when the example files are not next to the tests.
 """
 import glob
 import os
@@ -75,8 +74,8 @@ class Aggregation(TmpFiles):
         self.assertEqual(by_gene.loc["X", "status"], "PASS")
 
     def test_incomplete_gene_keeps_worst_exon_paired_with_measured_minimum(self):
-        # Regression: MinCoverage% (100, measured on 1:100-200) used to be printed
-        # next to the coordinates of the UNASSESSABLE exon 1:300-400.
+        # Regression test. MinCoverage% (100, measured on 1:100-200) used to be printed
+        # next to the coordinates of the unassessable exon 1:300-400.
         body = row(1, 100, 200, "GENEA", 100) + row(1, 300, 400, "GENEA", "NA")
         with self.assertLogs("coverage_report", level="WARNING"):
             summary, report = self.report_for(body, ["GENEA"])
@@ -140,17 +139,17 @@ class ThresholdOption(TmpFiles):
 
 class EndToEnd(TmpFiles):
     def test_report_follows_the_readme_format(self):
-        # README item 4: the exact column heading and the run-level summary line
+        # the exact heading and summary line from the exercise README
         data = self.tmp(HEADER + row(1, 100, 200, "AAA", 100) + row(1, 300, 400, "AAA", 40)
                         + row(2, 100, 200, "BBB", 100))
         panel = self.tmp("AAA\nBBB\nCCC\n")
         out = self.tmp("")
-        cr.main(["--input", data, "--genelist", panel, "--output", out, "--sample", "NGS148_34"])
+        cr.main(["--input", data, "--genelist", panel, "--output", out, "--sample", "NGS001_01"])
         with open(out) as fh:
             lines = fh.read().splitlines()
         self.assertIn("GeneSymbol  TotalExons  FailingExons  MinCoverage%  "
                       "WorstExon(chr:start-end)  Status", lines)
-        self.assertIn("Sample NGS148_34: 2/3 genes below 30x threshold", lines)
+        self.assertIn("Sample NGS001_01: 2/3 genes below 30x threshold", lines)
         start = next(i for i, ln in enumerate(lines) if ln.startswith("GeneSymbol  TotalExons"))
         table = []
         for line in lines[start + 1:]:                           # rows up to the first blank line
@@ -163,17 +162,17 @@ class EndToEnd(TmpFiles):
         self.assertEqual(lines[i + 2].split()[:3], ["AAA", "1:300-400", "40"])   # item 8: exon + coordinates
 
     def test_sample_name_from_filename(self):
-        self.assertEqual(cr.sample_name("NGS148_34_139558_CB_CMCMD_S33_R1_001_sambamba_output.txt"),
-                         "NGS148_34")
-        self.assertEqual(cr.sample_name("NGS148_34_x.sambamba_output.txt"), "NGS148_34")
+        self.assertEqual(cr.sample_name("NGS001_01_000001_AB_CDEFGH_S1_R1_001_sambamba_output.txt"),
+                         "NGS001_01")
+        self.assertEqual(cr.sample_name("NGS001_01_x.sambamba_output.txt"), "NGS001_01")
         self.assertEqual(cr.sample_name("/data/run7.sambamba_output.txt"), "run7")
         self.assertEqual(cr.sample_name("other.txt"), "other")
 
     def test_provided_sample_gives_known_result(self):
         here = os.path.dirname(os.path.abspath(__file__))
-        # accept both spellings of the example file name: "..._001.sambamba_output.txt"
-        # (as in the exercise README) and "..._001_sambamba_output.txt"
-        found = sorted(glob.glob(os.path.join(here, "NGS148_34*sambamba_output.txt")))
+        # the exercise README calls the file "<sample>.sambamba_output.txt", but accept
+        # "<sample>_sambamba_output.txt" too
+        found = sorted(glob.glob(os.path.join(here, "*sambamba_output.txt")))
         panel = os.path.join(here, "panel_genes.txt")
         if not (found and os.path.exists(panel)):
             self.skipTest("example files not alongside the tests")
