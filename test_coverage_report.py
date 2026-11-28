@@ -5,7 +5,9 @@ aggregation, the report format and sample name, missing genes, malformed rows, t
 --threshold option and the failing-exon detail. One test runs the real example sample
 and is skipped when the example files are not next to the tests.
 """
+import contextlib
 import glob
+import io
 import os
 import tempfile
 import unittest
@@ -144,7 +146,8 @@ class EndToEnd(TmpFiles):
                         + row(2, 100, 200, "BBB", 100))
         panel = self.tmp("AAA\nBBB\nCCC\n")
         out = self.tmp("")
-        cr.main(["--input", data, "--genelist", panel, "--output", out, "--sample", "NGS001_01"])
+        with contextlib.redirect_stdout(io.StringIO()):          # main() prints the summary
+            cr.main(["--input", data, "--genelist", panel, "--output", out, "--sample", "NGS001_01"])
         with open(out) as fh:
             lines = fh.read().splitlines()
         self.assertIn("GeneSymbol  TotalExons  FailingExons  MinCoverage%  "
@@ -177,7 +180,10 @@ class EndToEnd(TmpFiles):
         if not (found and os.path.exists(panel)):
             self.skipTest("example files not alongside the tests")
         data = found[0]
-        summary = cr.summarise(cr.load_sambamba(data, 30), cr.read_panel(panel))
+        with self.assertLogs("coverage_report", level="WARNING") as logs:
+            loaded = cr.load_sambamba(data, 30)
+        self.assertEqual(len(logs.records), 2)                   # the two odd rows in the example
+        summary = cr.summarise(loaded, cr.read_panel(panel))
         results = summary.results
         bad = dict(zip(results["gene"], results["status"]))
         bad = {g: s for g, s in bad.items() if s != "PASS"}
